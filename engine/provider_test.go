@@ -47,6 +47,37 @@ func TestValidateResponse(t *testing.T) {
 	}
 }
 
+func TestValidateResponseNullNumbers(t *testing.T) {
+	choice := Question{Type: "choice", Criteria: map[string]string{"x": "first", "y": "second"}}
+	score := Question{Type: "score", Criteria: []string{"low", "high"}}
+	tt := []struct {
+		name     string
+		question Question
+		answer   string
+	}{
+		{"noul", Question{Type: "noul"}, `{"noul":null}`},
+		{"choice confidence", choice, `{"choice":"x","confidence":null,"probabilities":{"x":1,"y":0}}`},
+		{"choice probability", choice, `{"choice":"x","confidence":1,"probabilities":{"x":1,"y":null}}`},
+		{"score", score, `{"score":null,"confidence":1,"probabilities":[1,0]}`},
+		{"score confidence", score, `{"score":0,"confidence":null,"probabilities":[1,0]}`},
+		{"score probability", score, `{"score":0,"confidence":1,"probabilities":[1,null]}`},
+		{"indexed score probability", score, `{"score":0,"confidence":1,"probabilities":{"0":1,"1":null}}`},
+	}
+	for _, v := range tt {
+		t.Run(v.name, func(t *testing.T) {
+			questions := map[string]Question{"q": v.question}
+			body := `{"answers":{"q":` + v.answer + `},"usage":{"input_tokens":null,"output_tokens":null}}`
+			if _, err := ValidateResponse([]byte(body), questions); err == nil {
+				t.Fatal("accepted null as a number")
+			}
+			result, err := ValidateResponse([]byte(strings.Replace(body, "null", "0", 1)), questions)
+			if err != nil || result.Usage.InputTokens != nil || result.Usage.OutputTokens != nil {
+				t.Fatalf("expected valid zero and nullable usage, got %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestClientRequestAndRetries(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

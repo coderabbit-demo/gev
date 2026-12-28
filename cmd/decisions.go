@@ -386,7 +386,13 @@ func renderFilterRecords(cmd *cobra.Command, records []any, columns []string, fo
 
 type runner func(*cobra.Command, []string, engine.Provider, int) (decision, error)
 
-func run(cmd *cobra.Command, args []string, fn runner) error {
+type decisionConfig struct {
+	provider engine.Provider
+	maxBytes int
+	policy   *engine.OutputPolicy
+}
+
+func (c *decisionConfig) load(cmd *cobra.Command) error {
 	v := commandConfig(cmd)
 	if v.GetBool("json") && v.GetBool("quiet") {
 		return inputError("--json and --quiet cannot be combined")
@@ -425,7 +431,18 @@ func run(cmd *cobra.Command, args []string, fn runner) error {
 			return inputError(err.Error())
 		}
 	}
-	result, err := fn(cmd, args, provider, maxBytes)
+	*c = decisionConfig{provider: provider, maxBytes: maxBytes, policy: outputPolicy}
+	return nil
+}
+
+func run(cmd *cobra.Command, args []string, fn runner) error {
+	var cfg decisionConfig
+	if err := cfg.load(cmd); err != nil {
+		return err
+	}
+	v := commandConfig(cmd)
+	outputPolicy := cfg.policy
+	result, err := fn(cmd, args, cfg.provider, cfg.maxBytes)
 	if err != nil {
 		return err
 	}
