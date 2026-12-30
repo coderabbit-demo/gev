@@ -358,7 +358,8 @@ func ValidateResponse(body []byte, questions map[string]Question) (Response, err
 
 func number(raw json.RawMessage, min, max float64) (float64, bool) {
 	var n float64
-	if len(raw) == 0 || json.Unmarshal(raw, &n) != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < min || n > max {
+	// Unmarshaling null into a float64 succeeds and leaves the value at zero.
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &n) != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < min || n > max {
 		return 0, false
 	}
 	// JSON booleans/strings cannot unmarshal into float64.

@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 func executeConfigured(t *testing.T, args ...string) (error, string) {
@@ -205,21 +207,23 @@ func TestDefaultConfigErrors(t *testing.T) {
 		t.Fatalf("missing default config must not fail: %v", err)
 	}
 	for _, file := range []string{filepath.Join(home, ".gev.json"), filepath.Join(home, ".gev.yaml"), filepath.Join(home, ".gev.toml")} {
-		if err := os.WriteFile(file, []byte("invalid data !"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte("private-token data !"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		got, _ := executeConfigured(t, "eval", "--question", "q=example")
 		var status *exitError
-		if !errors.As(got, &status) || status.code != 2 || !strings.Contains(status.message, "config") {
+		var parse viper.ConfigParseError
+		if !errors.As(got, &status) || status.code != 2 || !errors.As(got, &parse) || !strings.Contains(status.message, fmt.Sprintf("cannot parse config file %q:", file)) || strings.Contains(status.message, "private-token") {
 			t.Fatalf("bad default config %q: %v", file, got)
 		}
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, _ := executeConfigured(t, "eval", "--question", "q=example", "--config", filepath.Join(home, "missing.json"))
+	missing := filepath.Join(home, "missing.yaml")
+	got, _ := executeConfigured(t, "eval", "--question", "q=example", "--config", missing)
 	var status *exitError
-	if !errors.As(got, &status) || status.code != 2 || !strings.Contains(status.message, "config") {
+	if !errors.As(got, &status) || status.code != 2 || !errors.Is(got, os.ErrNotExist) || status.message != fmt.Sprintf("cannot read config file %q: file not found", missing) {
 		t.Fatalf("missing explicit config: %v", got)
 	}
 }

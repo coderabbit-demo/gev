@@ -173,6 +173,107 @@ Other decision commands return `0` for definite success or a match. They return 
 
 Run tests with `go test ./...`. You do not need live API credentials for tests.
 
+## NATS decisions
+
+`gev nats` uses the same provider settings and credentials as `gev eval`. This includes the model, API URL, timeout, retries, and output policy. Only the service needs provider credentials.
+
+By default, `./gev nats` uses the selected NATS CLI context, even if `USER` is unset. If no context is selected, it connects to `nats://127.0.0.1:4222`.
+
+`--nats-context dev` explicitly selects the named context `dev`. Use the same context for the caller and the service:
+
+```sh
+./gev nats --nats-context dev
+```
+
+The queue group is the service name (`--service-name`, default `gev`). The subject is `<base-subject>.decisions.POST.evaluate`. The default prefix is `sencillo.services.<service-name>`. Use `--base-subject` to change it.
+
+In a second terminal, use the same context. Each request requires a nonempty `X-Request-ID` header. The NATS CLI generates a unique ID for `{{ID}}`:
+
+```sh
+nats --context dev request --timeout=40s -H 'X-Request-ID: {{ID}}' sencillo.services.gev.decisions.POST.evaluate \
+  '{"state":"Hello","questions":{"greeting":{"type":"noul","instructions":"Is this a greeting?"}}}'
+```
+
+The caller timeout must cover all provider attempts, retry delays, and network time. The NATS CLI default of 5 seconds can expire before Gev replies. The example allows 40 seconds for the default three attempts of up to 10 seconds each, plus delays. Increase it if you increase the Gev timeout or retry count.
+
+On `SIGINT` or `SIGTERM`, Gev stops accepting new requests. It allows up to 40 seconds for pending replies before it cancels outstanding provider calls. The command returns an error if the service stops unexpectedly or NATS denies access.
+
+Use `--nats-context` alone among the connection settings. This rule applies across flags, environment variables, and config files.
+
+`--nats-url`, `--nats-creds`, or a JWT and seed bypass the selected context. Supply comma-separated URLs for multiple servers. Direct connections default to `nats://127.0.0.1:4222` if you omit the URL. Use either a credentials file or both `--nats-jwt` and `--nats-seed`. Supply the JWT and seed as values, not file paths. `--nats-ca` alone does not change the connection selection.
+
+| Flag | Config key | Environment variable |
+| --- | --- | --- |
+| `--nats-context` | `nats-context` | `GEV_NATS_CONTEXT` |
+| `--nats-url` | `nats-url` | `GEV_NATS_URL` |
+| `--nats-creds` | `nats-creds` | `GEV_NATS_CREDS` |
+| `--nats-jwt` | `nats-jwt` | `GEV_NATS_JWT` |
+| `--nats-seed` | `nats-seed` | `GEV_NATS_SEED` |
+| `--nats-ca` | `nats-ca` | `GEV_NATS_CA` |
+| `--service-name` | `service-name` | `GEV_SERVICE_NAME` |
+| `--base-subject` | `base-subject` | `GEV_BASE_SUBJECT` |
+
+Send nonblank UTF-8 text without NUL bytes in `state`. Give each of the 1 to 255 questions a unique, nonblank name. Each question requires `type` and nonblank `instructions`. `--max-input-bytes` limits the entire JSON request.
+
+| `type` | `criteria` | Answer |
+|---|---|---|
+| `noul` | Omit this field or use `null`. | `noul` gives the probability. |
+| `choice` | Map 2 to 255 option names to descriptions, for example `{"yes":"A greeting","no":"Other text"}`. | `choice`, `confidence`, and `probabilities` by option name. |
+| `score` | List 2 to 255 levels in order, for example `["poor","fair","good"]`. | `score` from 0 to the number of levels minus 1, `confidence`, and `probabilities` in level order. |
+
+For a `choice` request, use this body with the same subject and a new `X-Request-ID`:
+
+```json
+{"state":"Hello","questions":{"language":{"type":"choice","instructions":"Identify the language.","criteria":{"en":"English","fr":"French"}}}}
+```
+
+For a `score` request, list the levels from lowest to highest:
+
+```json
+{"state":"Hello","questions":{"tone":{"type":"score","instructions":"Rate the tone.","criteria":["cold","neutral","warm"]}}}
+```
+
+To evaluate all three questions in one provider call, combine them in `questions`:
+
+```json
+{
+  "state": "Hello",
+  "questions": {
+    "greeting": {"type":"noul","instructions":"Is this a greeting?"},
+    "language": {"type":"choice","instructions":"Identify the language.","criteria":{"en":"English","fr":"French"}},
+    "tone": {"type":"score","instructions":"Rate the tone.","criteria":["cold","neutral","warm"]}
+  }
+}
+```
+
+Example mixed reply:
+
+```json
+{
+  "answers": {
+    "greeting": {"noul":0.98},
+    "language": {"choice":"en","probabilities":{"en":0.99,"fr":0.01},"confidence":0.99},
+    "tone": {"score":1.2,"probabilities":[0.1,0.6,0.3],"confidence":0.6}
+  },
+  "model":"jev-latest",
+  "usage":{"input_tokens":42,"output_tokens":8}
+}
+```
+
+The model and token counts can be `null`. An output policy receives `input.command` set to `nats` and the reply in `input.data`. A null policy result returns JSON `null`. Check the `Nats-Service-Error-Code` reply header for invalid requests or missing IDs (`400`), provider failures (`502`), and policy failures (`500`).
+
+This `choice` request has only one option:
+
+```json
+{"state":"Hello","questions":{"language":{"type":"choice","instructions":"Identify the language.","criteria":{"en":"English"}}}}
+```
+
+The service returns `Nats-Service-Error-Code: 400` and this body. `questions[1]` identifies the first question in the JSON payload. Positions start at 1.
+
+```json
+{"errors": ["questions[1]: choice criteria must contain 2 to 255 named options"]}
+```
+
 ## Go library
 
 The executable is in the module root (`main.go`). The reusable API is in `github.com/coderabbit-demo/gev/engine`. The `cmd` package handles Cobra, Viper, file reading, output, and exit codes. Use `engine.Client` for both decisions and extraction. The `engine` package also provides typed `Eval`, `Choose`, `Score`, `Filter`, and `Guard` operations.

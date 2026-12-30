@@ -1,0 +1,17 @@
+{
+  "mcp": {
+    "servers": {
+      "nats-agents": {
+        "type": "local",
+        "command": [
+          "/Users/jhooks/bin/opencode-nats-bridge",
+          "-mcp",
+          "-owner",
+          "gev",
+          "-name",
+          "main"
+        ]
+      }
+    }
+  }
+}

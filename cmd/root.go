@@ -34,12 +34,39 @@ type exitError struct {
 	code    int
 	kind    string
 	message string
+	cause   error
 }
 
-func (e *exitError) Error() string    { return e.message }
-func inputError(message string) error { return &exitError{2, "input_error", message} }
+func (e *exitError) Unwrap() error { return e.cause }
+func (e *exitError) Error() string { return e.message }
+func inputError(message string) error {
+	return &exitError{code: 2, kind: "input_error", message: message}
+}
 func providerError() error {
-	return &exitError{4, "provider_error", "semantic provider request failed"}
+	return &exitError{code: 4, kind: "provider_error", message: "semantic provider request failed"}
+}
+
+func configError(file string, err error) error {
+	// Parser diagnostics can include values from the configuration file.
+	action, detail := "read", "I/O error"
+	var parse viper.ConfigParseError
+	var unsupported viper.UnsupportedConfigError
+	var path *os.PathError
+	switch {
+	case errors.As(err, &parse):
+		action, detail = "parse", "invalid syntax"
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			detail = fmt.Sprintf("invalid JSON at byte %d", syntax.Offset)
+		}
+	case errors.As(err, &unsupported):
+		action, detail = "parse", "unsupported file format"
+	case errors.Is(err, os.ErrNotExist):
+		detail = "file not found"
+	case errors.As(err, &path):
+		detail = path.Err.Error()
+	}
+	return &exitError{code: 2, kind: "input_error", message: fmt.Sprintf("cannot %s config file %q: %s", action, file, detail), cause: err}
 }
 
 var rootCmd = newRoot()
@@ -86,12 +113,12 @@ func newRoot() *cobra.Command {
 		if err := v.ReadInConfig(); err != nil {
 			var notFound viper.ConfigFileNotFoundError
 			if file != "" || !errors.As(err, &notFound) {
-				return inputError("cannot read config file")
+				return configError(v.ConfigFileUsed(), err)
 			}
 		}
 		return nil
 	}
-	r.AddCommand(newEval(), newChoose(), newScore(), newFilter(), newExtract(), newGuard("guard"), newGuard("check"))
+	r.AddCommand(newEval(), newChoose(), newScore(), newFilter(), newExtract(), newGuard("guard"), newGuard("check"), newNATS())
 	return r
 }
 
@@ -102,13 +129,13 @@ func Execute() {
 	}
 	var status *exitError
 	if !errors.As(err, &status) {
-		status = &exitError{2, "input_error", err.Error()}
+		status = &exitError{code: 2, kind: "input_error", message: err.Error()}
 	}
 	args := os.Args[1:]
 	if status.kind != "" && !hasArg(args, "--quiet") {
 		command := ""
 		for _, arg := range args {
-			if arg == "eval" || arg == "choose" || arg == "score" || arg == "filter" || arg == "extract" || arg == "guard" || arg == "check" {
+			if arg == "eval" || arg == "choose" || arg == "score" || arg == "filter" || arg == "extract" || arg == "guard" || arg == "check" || arg == "nats" {
 				command = arg
 				break
 			}

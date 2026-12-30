@@ -25,7 +25,7 @@ func rootFlags(cmd *cobra.Command) {
 	flags.String("api-url", "https://api.typesafe.ai/v1/systemone", "API URL (SystemOne for decisions; Clairic for extract; GEV_API_URL)")
 	flags.Float64("timeout", 10, "per-attempt provider timeout in seconds")
 	flags.Int("retries", 2, "transient retry count (0-5)")
-	flags.Int("max-input-bytes", 1_000_000, "maximum UTF-8 input bytes")
+	flags.Int("max-input-bytes", 1_000_000, "maximum UTF-8 input bytes (NATS counts the entire JSON request payload)")
 	flags.Bool("json", false, "machine-readable output (JSONL for filter)")
 	flags.Bool("quiet", false, "emit no output or diagnostics")
 	flags.String("config", "", "config file (default: $HOME/.gev.json, .gev.yaml, or .gev.toml)")
